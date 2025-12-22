@@ -120,8 +120,9 @@ with tab1:
         fig, ax = plt.subplots(figsize=(3.2, 2.8))
         sns.boxplot(data=X.iloc[:, :5], ax=ax)
         ax.set_title("Sensor Distribution")
-        ax.set_xticklabels(ax.get_xticklabels(), rotation=45)
+        ax.tick_params(axis='x', rotation=45)
         st.pyplot(fig)
+
 
     fig, ax = plt.subplots(figsize=(5.5, 4))
     sns.heatmap(X.corr(), cmap="coolwarm", ax=ax)
