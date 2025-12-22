@@ -71,48 +71,87 @@ tab1, tab2, tab3 = st.tabs(["📊 Data", "🤖 Model", "🔮 Prediction"])
 
 # ---------------- TAB 1 ----------------
 with tab1:
-    c1, c2 = st.columns(2)
+    r1c1, r1c2, r1c3 = st.columns(3)
 
-    with c1:
-        fig, ax = plt.subplots(figsize=(4,3))
+    # Fault distribution
+    with r1c1:
+        fig, ax = plt.subplots(figsize=(3.2, 2.8))
         sns.countplot(x='Future_Fault', data=df, ax=ax)
+        ax.set_title("Future Fault")
         st.pyplot(fig)
 
-    with c2:
-        fig, ax = plt.subplots(figsize=(5,4))
-        sns.heatmap(X.corr(), cmap='coolwarm', ax=ax)
+    # Fault over time
+    with r1c2:
+        temp = df.resample('D', on='Datetime')['Future_Fault'].mean()
+        fig, ax = plt.subplots(figsize=(3.2, 2.8))
+        temp.plot(ax=ax)
+        ax.set_title("Fault Rate Over Time")
         st.pyplot(fig)
+
+    # Sensor distribution
+    with r1c3:
+        fig, ax = plt.subplots(figsize=(3.2, 2.8))
+        sns.boxplot(data=X.iloc[:, :5], ax=ax)
+        ax.set_title("Sensor Distribution")
+        ax.set_xticklabels(ax.get_xticklabels(), rotation=45)
+        st.pyplot(fig)
+
+    # Correlation heatmap
+    fig, ax = plt.subplots(figsize=(5.5, 4))
+    sns.heatmap(X.corr(), cmap='coolwarm', ax=ax)
+    ax.set_title("Sensor Correlation")
+    st.pyplot(fig)
+
 
 # ---------------- TAB 2 ----------------
 with tab2:
-    cm = confusion_matrix(y_test, rf_preds)
-    fig, ax = plt.subplots(figsize=(4,3))
-    sns.heatmap(cm, annot=True, fmt='d', cmap='Blues', ax=ax)
-    st.pyplot(fig)
+    c1, c2 = st.columns(2)
 
-    fpr, tpr, _ = roc_curve(y_test, rf_probs)
-    fig, ax = plt.subplots(figsize=(4,3))
-    ax.plot(fpr, tpr, label=f"AUC={roc_auc:.2f}")
-    ax.plot([0,1],[0,1],'--')
-    ax.legend()
-    st.pyplot(fig)
+    # Accuracy bar
+    with c1:
+        fig, ax = plt.subplots(figsize=(4, 3))
+        ax.bar(models_acc.keys(), models_acc.values())
+        ax.set_title("Model Accuracy")
+        ax.set_ylim(0, 1)
+        st.pyplot(fig)
 
-    with st.expander("📄 Classification Report"):
-        st.text(classification_report(y_test, rf_preds))
+    # Prediction probability
+    with c2:
+        fig, ax = plt.subplots(figsize=(4, 3))
+        sns.histplot(rf_probs, bins=20, kde=True, ax=ax)
+        ax.set_title("Prediction Probability")
+        st.pyplot(fig)
+
 
 # ---------------- TAB 3 ----------------
 with tab3:
-    st.markdown("### 🔮 Predict Future Fault")
+    r1, r2, r3 = st.columns(3)
 
-    user_input = {}
-    for col in X.columns:
-        user_input[col] = st.number_input(col, float(X[col].mean()))
+    # Confusion matrix
+    with r1:
+        fig, ax = plt.subplots(figsize=(3.2, 2.8))
+        sns.heatmap(cm, annot=True, fmt='d', cmap='Blues', ax=ax)
+        ax.set_title("Confusion Matrix")
+        st.pyplot(fig)
 
-    if st.button("Predict"):
-        input_df = pd.DataFrame([user_input])
-        pred = rf.predict(input_df)[0]
+    # ROC curve
+    with r2:
+        fig, ax = plt.subplots(figsize=(3.2, 2.8))
+        ax.plot(fpr, tpr, label=f"AUC={roc_auc:.2f}")
+        ax.plot([0,1], [0,1], '--')
+        ax.legend(fontsize=8)
+        ax.set_title("ROC Curve")
+        st.pyplot(fig)
 
-        if pred == 1:
-            st.error("⚠️ Future Fault Likely")
-        else:
-            st.success("✅ No Fault Predicted")
+    # Feature importance
+    with r3:
+        fi = pd.DataFrame({
+            "Feature": X.columns,
+            "Importance": rf.feature_importances_
+        }).sort_values("Importance", ascending=False).head(7)
+
+        fig, ax = plt.subplots(figsize=(3.2, 2.8))
+        sns.barplot(x="Importance", y="Feature", data=fi, ax=ax)
+        ax.set_title("Top Features")
+        st.pyplot(fig)
+
