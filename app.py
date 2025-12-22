@@ -13,133 +13,106 @@ from sklearn.neighbors import KNeighborsClassifier
 from sklearn.svm import SVC
 from sklearn.ensemble import RandomForestClassifier
 
-# ---------------- CONFIG ----------------
-st.set_page_config("Predictive Maintenance", layout="wide")
+# ---------------- PAGE CONFIG ----------------
+st.set_page_config(page_title="Predictive Maintenance", layout="wide")
 st.title("🔧 Predictive Maintenance – Fault Prediction Dashboard")
 
-# ---------------- FILE UPLOAD ----------------
-uploaded_file = st.file_uploader("📂 Upload Dataset (CSV)", type=["csv"])
-
-if uploaded_file:
-    df = pd.read_csv(uploaded_file)
+# ---------------- LOAD DATA (CACHED) ----------------
+@st.cache_data
+def load_data():
+    df = pd.read_csv("data/IndFD-PM-DT-dataset.csv")
     df['Datetime'] = pd.to_datetime(df['Datetime'])
-    df = df.sort_values('Datetime').reset_index(drop=True)
+    return df.sort_values('Datetime').reset_index(drop=True)
 
-    # ---------------- FUTURE FAULT ----------------
-    lead_time = 5
-    df['Future_Fault'] = 0
-    fault_indices = df.index[df['Fault_Diagnosis'] == 1]
-    for idx in fault_indices:
-        df.loc[max(idx-lead_time, 0):idx-1, 'Future_Fault'] = 1
+df = load_data()
 
-    X = df.drop(columns=['Datetime', 'Fault_Diagnosis', 'Future_Fault'])
-    y = df['Future_Fault']
+# ---------------- CREATE TARGET ----------------
+lead_time = 5
+df['Future_Fault'] = 0
+fault_indices = df.index[df['Fault_Diagnosis'] == 1]
 
-    split = int(0.8 * len(df))
-    X_train, X_test = X.iloc[:split], X.iloc[split:]
-    y_train, y_test = y.iloc[:split], y.iloc[split:]
+for idx in fault_indices:
+    df.loc[max(idx - lead_time, 0):idx - 1, 'Future_Fault'] = 1
 
-    scaler = StandardScaler()
-    X_train_scaled = scaler.fit_transform(X_train)
-    X_test_scaled = scaler.transform(X_test)
+# ---------------- FEATURES ----------------
+X = df.drop(columns=['Datetime', 'Fault_Diagnosis', 'Future_Fault'])
+y = df['Future_Fault']
 
-    # ---------------- MODELS ----------------
-    lr = LogisticRegression(max_iter=1000)
-    rf = RandomForestClassifier(n_estimators=200, random_state=42)
-    knn = KNeighborsClassifier(n_neighbors=5)
-    svm = SVC(kernel='rbf', probability=True)
+split = int(0.8 * len(df))
+X_train, X_test = X.iloc[:split], X.iloc[split:]
+y_train, y_test = y.iloc[:split], y.iloc[split:]
 
-    lr.fit(X_train_scaled, y_train)
+scaler = StandardScaler()
+X_train_scaled = scaler.fit_transform(X_train)
+X_test_scaled = scaler.transform(X_test)
+
+# ---------------- LOAD / TRAIN MODEL (CACHED) ----------------
+@st.cache_resource
+def train_model():
+    rf = RandomForestClassifier(n_estimators=150, random_state=42)
     rf.fit(X_train, y_train)
-    knn.fit(X_train_scaled, y_train)
-    svm.fit(X_train_scaled, y_train)
+    return rf
 
-    os.makedirs("models", exist_ok=True)
-    joblib.dump(rf, "models/random_forest.pkl")
+rf = train_model()
 
-    rf_preds = rf.predict(X_test)
-    rf_probs = rf.predict_proba(X_test)[:, 1]
-    roc_auc = auc(*roc_curve(y_test, rf_probs)[:2])
+# ---------------- KPIs ----------------
+rf_preds = rf.predict(X_test)
+rf_probs = rf.predict_proba(X_test)[:, 1]
+roc_auc = auc(*roc_curve(y_test, rf_probs)[:2])
 
-    # ---------------- KPI CARDS ----------------
-    st.markdown("### 📊 Key Metrics")
-    k1, k2, k3, k4 = st.columns(4)
-    k1.metric("Records", len(df))
-    k2.metric("Fault Rate", f"{y.mean()*100:.2f}%")
-    k3.metric("RF Accuracy", f"{accuracy_score(y_test, rf_preds):.2f}")
-    k4.metric("ROC-AUC", f"{roc_auc:.2f}")
+k1, k2, k3, k4 = st.columns(4)
+k1.metric("Records", len(df))
+k2.metric("Fault Rate", f"{y.mean()*100:.2f}%")
+k3.metric("RF Accuracy", f"{accuracy_score(y_test, rf_preds):.2f}")
+k4.metric("ROC-AUC", f"{roc_auc:.2f}")
 
-    # ---------------- TABS ----------------
-    tab1, tab2, tab3, tab4 = st.tabs([
-        "📈 Data Overview",
-        "🤖 Model Performance",
-        "📊 Evaluation",
-        "🔮 Live Prediction"
-    ])
+# ---------------- TABS ----------------
+tab1, tab2, tab3 = st.tabs(["📊 Data", "🤖 Model", "🔮 Prediction"])
 
-    # ---------------- TAB 1 ----------------
-    with tab1:
-        c1, c2 = st.columns(2)
-        with c1:
-            fig, ax = plt.subplots(figsize=(4,3))
-            sns.countplot(x='Future_Fault', data=df, ax=ax)
-            st.pyplot(fig)
+# ---------------- TAB 1 ----------------
+with tab1:
+    c1, c2 = st.columns(2)
 
-        with c2:
-            fig, ax = plt.subplots(figsize=(5,4))
-            sns.heatmap(X.corr(), cmap='coolwarm', ax=ax)
-            st.pyplot(fig)
-
-    # ---------------- TAB 2 ----------------
-    with tab2:
-        models_acc = {
-            "Logistic": accuracy_score(y_test, lr.predict(X_test_scaled)),
-            "Random Forest": accuracy_score(y_test, rf_preds),
-            "KNN": accuracy_score(y_test, knn.predict(X_test_scaled)),
-            "SVM": accuracy_score(y_test, svm.predict(X_test_scaled))
-        }
-
-        col1, col2 = st.columns([1,2])
-        col1.table(pd.DataFrame.from_dict(models_acc, orient='index', columns=["Accuracy"]))
-
-        fig, ax = plt.subplots(figsize=(5,3))
-        ax.bar(models_acc.keys(), models_acc.values())
+    with c1:
+        fig, ax = plt.subplots(figsize=(4,3))
+        sns.countplot(x='Future_Fault', data=df, ax=ax)
         st.pyplot(fig)
 
-    # ---------------- TAB 3 ----------------
-    with tab3:
-        c1, c2 = st.columns(2)
+    with c2:
+        fig, ax = plt.subplots(figsize=(5,4))
+        sns.heatmap(X.corr(), cmap='coolwarm', ax=ax)
+        st.pyplot(fig)
 
-        with c1:
-            cm = confusion_matrix(y_test, rf_preds)
-            fig, ax = plt.subplots(figsize=(4,3))
-            sns.heatmap(cm, annot=True, fmt='d', cmap='Blues', ax=ax)
-            st.pyplot(fig)
+# ---------------- TAB 2 ----------------
+with tab2:
+    cm = confusion_matrix(y_test, rf_preds)
+    fig, ax = plt.subplots(figsize=(4,3))
+    sns.heatmap(cm, annot=True, fmt='d', cmap='Blues', ax=ax)
+    st.pyplot(fig)
 
-        with c2:
-            fpr, tpr, _ = roc_curve(y_test, rf_probs)
-            fig, ax = plt.subplots(figsize=(4,3))
-            ax.plot(fpr, tpr, label=f"AUC={roc_auc:.2f}")
-            ax.plot([0,1],[0,1],'--')
-            ax.legend()
-            st.pyplot(fig)
+    fpr, tpr, _ = roc_curve(y_test, rf_probs)
+    fig, ax = plt.subplots(figsize=(4,3))
+    ax.plot(fpr, tpr, label=f"AUC={roc_auc:.2f}")
+    ax.plot([0,1],[0,1],'--')
+    ax.legend()
+    st.pyplot(fig)
 
-        with st.expander("📄 Classification Report"):
-            st.text(classification_report(y_test, rf_preds))
+    with st.expander("📄 Classification Report"):
+        st.text(classification_report(y_test, rf_preds))
 
-    # ---------------- TAB 4 ----------------
-    with tab4:
-        st.markdown("### 🔮 Predict Future Fault (Single Record)")
-        user_input = {}
+# ---------------- TAB 3 ----------------
+with tab3:
+    st.markdown("### 🔮 Predict Future Fault")
 
-        for col in X.columns:
-            user_input[col] = st.number_input(col, float(X[col].mean()))
+    user_input = {}
+    for col in X.columns:
+        user_input[col] = st.number_input(col, float(X[col].mean()))
 
-        if st.button("Predict Fault"):
-            input_df = pd.DataFrame([user_input])
-            prediction = rf.predict(input_df)[0]
+    if st.button("Predict"):
+        input_df = pd.DataFrame([user_input])
+        pred = rf.predict(input_df)[0]
 
-            if prediction == 1:
-                st.error("⚠️ Future Fault Likely")
-            else:
-                st.success("✅ No Fault Predicted")
+        if pred == 1:
+            st.error("⚠️ Future Fault Likely")
+        else:
+            st.success("✅ No Fault Predicted")
